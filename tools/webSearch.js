@@ -11,5 +11,5 @@ export async function webSearch({ query }) {
     searchDepth: "basic",
   });
 
-  return response.results;
+return response.results;
 }

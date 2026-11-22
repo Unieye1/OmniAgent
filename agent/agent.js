@@ -1,7 +1,6 @@
 import OpenAI from "openai";
 import { toolRegistry } from "../tools/registry.js";
 
-
 const client = new OpenAI({
   apiKey: process.env.GROQ_API_KEY,
   baseURL: "https://api.groq.com/openai/v1",
@@ -21,8 +20,16 @@ export async function askLLM(userMessage) {
       content: userMessage,
     },
   ];
+  let searchResults = [];
+  let searchCount = 0;
+  let extractionCount = 0;
+  let totalToolCalls = 0;
 
   for (let i = 0; i < 5; i++) {
+    console.log(
+      "Tools sent to LLM:",
+      tools.map((tool) => tool.function.name),
+    );
     const response = await client.chat.completions.create({
       model: "openai/gpt-oss-20b",
       messages,
@@ -47,14 +54,74 @@ export async function askLLM(userMessage) {
 
         let result;
 
-        try {
-          result = await tool.execute(functionArgs);
-        } catch (error) {
-          console.error("Tool execution failed:", error.message);
-
+        if (totalToolCalls >= 5) {
           result = {
-            error: error.message,
+            error:
+              "Maximum total tool execution limit reached. Use the information already collected to answer.",
           };
+        } else if (functionName === "webSearch" && searchCount >= 2) {
+          result = {
+            error: "Web search limit reached. Use the existing search results.",
+          };
+        } else if (functionName === "extractWebpage" && extractionCount >= 3) {
+          result = {
+            error:
+              "Webpage extraction limit reached. Use the information already collected.",
+          };
+        } else {
+          totalToolCalls++;
+
+          if (functionName === "webSearch") {
+            searchCount++;
+          }
+
+          if (functionName === "extractWebpage") {
+            extractionCount++;
+          }
+
+          try {
+            if (functionName === "webSearch") {
+              // 1. Execute web search
+              result = await tool.execute(functionArgs);
+
+              // 2. Assign unique IDs to the results
+              const newResults = result.map((item, index) => ({
+                ...item,
+                id: searchResults.length + index + 1,
+              }));
+
+              // 3. Store results in request-scoped state
+              searchResults.push(...newResults);
+
+              // 4. Send results (including IDs) back to the LLM
+              result = newResults;
+            } else if (functionName === "extractWebpage") {
+              // 1. Get the ID selected by the LLM
+              const { resultId } = functionArgs;
+
+              // 2. Find the corresponding search result
+              const selectedResult = searchResults.find(
+                (item) => item.id === resultId,
+              );
+
+              // 3. Validate that the ID exists
+              if (!selectedResult) {
+                throw new Error(`Invalid search result ID: ${resultId}`);
+              }
+
+              // 4. Retrieve the original URL from our stored results
+              const url = selectedResult.url;
+
+              // 5. Execute webpage extraction using that URL
+              result = await tool.execute({ url });
+            }
+          } catch (error) {
+            console.error("Tool execution failed:", error.message);
+
+            result = {
+              error: error.message,
+            };
+          }
         }
 
         console.log("Tool result:", result);

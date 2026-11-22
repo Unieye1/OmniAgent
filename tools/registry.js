@@ -30,17 +30,17 @@ export const toolRegistry = {
       function: {
         name: "extractWebpage",
         description:
-          "Extract the readable text and title from a webpage URL. Use this when you need detailed information from a page returned by webSearch.",
+          "Extract readable text and title from a webpage. Only use Id returned by webSearch. Never invent IDs",
         parameters: {
           type: "object",
           properties: {
-            url: {
-              type: "string",
+            resultId: {
+              type: "integer",
               description:
-                "The url of site which content needs to be extracted",
+                "The ID of a search result returned by webSearch",
             },
           },
-          required: ["url"],
+          required: ["resultId"],
         },
       },
     },
