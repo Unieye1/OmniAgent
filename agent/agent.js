@@ -8,6 +8,26 @@ const client = new OpenAI({
 
 const tools = Object.values(toolRegistry).map((tool) => tool.definition);
 
+export function resolveSearchResult(resultId, searchResults) {
+  const selectedResult = searchResults.find(
+    (item) => item.id === resultId
+  );
+
+  if (!selectedResult) {
+    throw new Error(`Invalid search result ID: ${resultId}`);
+  }
+
+  return selectedResult;
+}
+
+export function isSearchLimitReached(searchCount, limit = 2) {
+  return searchCount >= limit;
+}
+
+export function isExtractionLimitReached(extractionCount, limit = 3) {
+  return extractionCount >= limit;
+}
+
 export async function askLLM(userMessage) {
   const messages = [
     {
@@ -59,11 +79,11 @@ export async function askLLM(userMessage) {
             error:
               "Maximum total tool execution limit reached. Use the information already collected to answer.",
           };
-        } else if (functionName === "webSearch" && searchCount >= 2) {
+        } else if (functionName === "webSearch" && isSearchLimitReached(searchCount)) {
           result = {
             error: "Web search limit reached. Use the existing search results.",
           };
-        } else if (functionName === "extractWebpage" && extractionCount >= 3) {
+        } else if (functionName === "extractWebpage" && isExtractionLimitReached(extractionCount)) {
           result = {
             error:
               "Webpage extraction limit reached. Use the information already collected.",
@@ -99,15 +119,16 @@ export async function askLLM(userMessage) {
               // 1. Get the ID selected by the LLM
               const { resultId } = functionArgs;
 
-              // 2. Find the corresponding search result
-              const selectedResult = searchResults.find(
-                (item) => item.id === resultId,
-              );
+              const selectedResult = resolveSearchResult(resultId, searchResults);
+              // // 2. Find the corresponding search result
+              // const selectedResult = searchResults.find(
+              //   (item) => item.id === resultId,
+              // );
 
-              // 3. Validate that the ID exists
-              if (!selectedResult) {
-                throw new Error(`Invalid search result ID: ${resultId}`);
-              }
+              // // 3. Validate that the ID exists
+              // if (!selectedResult) {
+              //   throw new Error(`Invalid search result ID: ${resultId}`);
+              // }
 
               // 4. Retrieve the original URL from our stored results
               const url = selectedResult.url;
