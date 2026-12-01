@@ -9,9 +9,7 @@ const client = new OpenAI({
 const tools = Object.values(toolRegistry).map((tool) => tool.definition);
 
 export function resolveSearchResult(resultId, searchResults) {
-  const selectedResult = searchResults.find(
-    (item) => item.id === resultId
-  );
+  const selectedResult = searchResults.find((item) => item.id === resultId);
 
   if (!selectedResult) {
     throw new Error(`Invalid search result ID: ${resultId}`);
@@ -26,6 +24,37 @@ export function isSearchLimitReached(searchCount, limit = 2) {
 
 export function isExtractionLimitReached(extractionCount, limit = 3) {
   return extractionCount >= limit;
+}
+
+export function getAvailableTools(
+  tools,
+  searchCount,
+  extractionCount,
+  pendingExtraction,
+) {
+  if (pendingExtraction) {
+    if (isExtractionLimitReached(extractionCount)) {
+      return [];
+    }
+
+    return tools.filter((tool) => tool.function.name === "extractWebpage");
+  }
+  return tools.filter((tool) => {
+    const functionName = tool.function.name;
+
+    if (functionName === "webSearch" && isSearchLimitReached(searchCount)) {
+      return false;
+    }
+
+    if (
+      functionName === "extractWebpage" &&
+      isExtractionLimitReached(extractionCount)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
 }
 
 export async function askLLM(userMessage) {
@@ -44,22 +73,45 @@ export async function askLLM(userMessage) {
   let searchCount = 0;
   let extractionCount = 0;
   let totalToolCalls = 0;
+  let pendingExtraction = false;
 
-  for (let i = 0; i < 5; i++) {
+  const MAX_ITERATIONS = 5;
+
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    const isLastIteration = i === MAX_ITERATIONS - 1;
+
+    const toolsToSend = isLastIteration
+      ? []
+      : getAvailableTools(
+          tools,
+          searchCount,
+          extractionCount,
+          pendingExtraction,
+        );
+    const messagesToSend = isLastIteration
+      ? [
+          ...messages,
+          {
+            role: "user",
+            content:
+              "You have reached the maximum number of research steps. Do not attempt any further research. Using the information gathered so far, provide the best possible answer. Clearly distinguish confirmed facts from uncertainties and mention any information gaps.",
+          },
+        ]
+      : messages;
     console.log(
       "Tools sent to LLM:",
-      tools.map((tool) => tool.function.name),
+      toolsToSend.map((tool) => tool.function.name),
     );
     const response = await client.chat.completions.create({
       model: "openai/gpt-oss-20b",
-      messages,
-      tools,
+      messages: messagesToSend,
+      tools: toolsToSend,
     });
 
     const { finish_reason, message } = response.choices[0];
     console.log("response:", response);
     console.log("-------------------------");
-    if (finish_reason === "tool_calls") {
+    if (finish_reason === "tool_calls") {i
       messages.push(message);
 
       for (const toolCall of message.tool_calls) {
@@ -79,11 +131,17 @@ export async function askLLM(userMessage) {
             error:
               "Maximum total tool execution limit reached. Use the information already collected to answer.",
           };
-        } else if (functionName === "webSearch" && isSearchLimitReached(searchCount)) {
+        } else if (
+          functionName === "webSearch" &&
+          isSearchLimitReached(searchCount)
+        ) {
           result = {
             error: "Web search limit reached. Use the existing search results.",
           };
-        } else if (functionName === "extractWebpage" && isExtractionLimitReached(extractionCount)) {
+        } else if (
+          functionName === "extractWebpage" &&
+          isExtractionLimitReached(extractionCount)
+        ) {
           result = {
             error:
               "Webpage extraction limit reached. Use the information already collected.",
@@ -115,26 +173,22 @@ export async function askLLM(userMessage) {
 
               // 4. Send results (including IDs) back to the LLM
               result = newResults;
+              pendingExtraction = true;
             } else if (functionName === "extractWebpage") {
               // 1. Get the ID selected by the LLM
               const { resultId } = functionArgs;
 
-              const selectedResult = resolveSearchResult(resultId, searchResults);
-              // // 2. Find the corresponding search result
-              // const selectedResult = searchResults.find(
-              //   (item) => item.id === resultId,
-              // );
-
-              // // 3. Validate that the ID exists
-              // if (!selectedResult) {
-              //   throw new Error(`Invalid search result ID: ${resultId}`);
-              // }
+              const selectedResult = resolveSearchResult(
+                resultId,
+                searchResults,
+              );
 
               // 4. Retrieve the original URL from our stored results
               const url = selectedResult.url;
 
               // 5. Execute webpage extraction using that URL
               result = await tool.execute({ url });
+              pendingExtraction = false;
             }
           } catch (error) {
             console.error("Tool execution failed:", error.message);
